@@ -127,7 +127,8 @@ tr.kat td{background:var(--soft);font-weight:600}
   <section class="sec" id="v-zaehlen">
     <div class="scan">
       <label for="scan" style="font-weight:600">Strichcode scannen</label>
-      <div class="srow"><input id="scan" inputmode="numeric" autocomplete="off" enterkeyhint="go" placeholder="Code oder Handscanner"><button class="pri" id="camBtn" type="button">Kamera</button></div>
+      <div class="srow" style="grid-template-columns:minmax(0,1fr) auto auto"><input id="scan" inputmode="numeric" autocomplete="off" enterkeyhint="go" placeholder="Code oder Handscanner"><button class="pri" id="camBtn" type="button">Kamera</button><label class="btn" for="photo">Foto</label></div>
+      <input type="file" id="photo" class="vh" accept="image/*" capture="environment" tabindex="-1">
       <label class="chk"><input type="checkbox" id="plus1" checked> Jeder Scan zählt +1 (sonst nur Gruppe öffnen und Menge eintippen)</label>
       <p class="hint" id="scanmsg" style="margin:6px 0 0"></p>
       <div id="assign" hidden></div>
@@ -428,20 +429,34 @@ async function getDetector(){
   return camDet=new api.BarcodeDetector({formats:FMTS});
 }
 function beep(){try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=1760;g.gain.value=.08;o.connect(g);g.connect(actx.destination);o.start();o.stop(actx.currentTime+.09)}catch(e){}}
+const camMsg=t=>{smsg(t);toast(t)};
 async function openCam(){
-  if(!Object.keys(S.art).length){smsg('Bitte zuerst Artikelgruppen anlegen.');return}
-  if(!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)){smsg('Die Kamera ist hier nicht verfügbar. Bitte die App über die https-Adresse öffnen.');return}
+  if(!Object.keys(S.art).length){camMsg('Noch keine Artikel auf diesem Gerät. Bitte zuerst unter „Daten & Geräte“ die Artikelliste laden.');return}
+  if(!window.isSecureContext||!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)){camMsg('Live-Kamera ist hier nicht verfügbar. Bitte „Foto“ nutzen oder die App über https://kerstin1968.github.io/salon-inventur/ öffnen.');return}
   try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();actx.resume&&actx.resume()}catch(e){}
-  smsg('Kamera wird gestartet …');
+  $('#cam').hidden=false;$('#camRes').textContent='Kamera wird gestartet …';$('#camSub').textContent='Falls gefragt: Kamerazugriff erlauben.';
+  let step='Kamera';
   try{
-    const det=getDetector();
-    camStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
-    const v=$('#vid');v.srcObject=camStream;$('#cam').hidden=false;await v.play();
+    const det=getDetector();det.catch(()=>{});
+    camStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
+    const v=$('#vid');v.srcObject=camStream;await v.play();
     const tr=camStream.getVideoTracks()[0];const cap=tr.getCapabilities?tr.getCapabilities():{};$('#camTorch').hidden=!cap.torch;torchOn=false;
+    step='Scanner';$('#camRes').textContent='Scanner wird geladen …';
+    await det;
     camHist=[];$('#camRes').textContent='Strichcode in den Rahmen halten';$('#camSub').textContent=$('#plus1').checked?'Jeder erkannte Code zählt +1. Zwischen zwei gleichen Tuben kurz absetzen.':'Der erkannte Artikel wird geöffnet.';
-    await det;smsg('');tick();
-  }catch(e){closeCam();smsg(e&&e.name==='NotAllowedError'?'Kamerazugriff wurde nicht erlaubt. Bitte in den Einstellungen des Browsers erlauben.':'Kamera oder Scanner konnte nicht gestartet werden.')}
+    smsg('');tick();
+  }catch(e){closeCam();const n=e&&e.name||'';
+    camMsg(n==='NotAllowedError'?'Kamerazugriff wurde verweigert. iPhone: Einstellungen → Safari → Kamera → „Erlauben“. Android: Schloss-Symbol neben der Adresse → Kamera erlauben. Oder „Foto“ nutzen.'
+      :n==='NotFoundError'||n==='OverconstrainedError'?'Keine Kamera gefunden. Bitte „Foto“ nutzen.'
+      :n==='NotReadableError'?'Die Kamera wird gerade von einer anderen App benutzt. Bitte diese schließen und erneut versuchen.'
+      :`${step} konnte nicht gestartet werden (${n||(e&&e.message)||'unbekannt'}). Bitte „Foto“ nutzen.`)}
 }
+$('#photo').addEventListener('change',async e=>{const f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;
+  if(!Object.keys(S.art).length){camMsg('Noch keine Artikel auf diesem Gerät. Bitte zuerst die Artikelliste laden.');return}
+  smsg('Strichcode wird gelesen …');
+  try{const det=await getDetector();let img;try{img=await createImageBitmap(f)}catch(x){img=f}
+    const r=await det.detect(img);if(r&&r.length){beep();handleCode(r[0].rawValue)}else camMsg('Kein Strichcode erkannt. Bitte näher heran, gerade und ohne Spiegelung fotografieren.')}
+  catch(err){camMsg('Foto konnte nicht gelesen werden.')}});
 async function tick(){
   if(!camStream)return;const v=$('#vid');
   if(v.readyState>=2){try{const r=await camDet.detect(v);if(r&&r.length)onCamCode(r[0].rawValue);}catch(e){}}
