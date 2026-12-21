@@ -126,10 +126,11 @@ tr.kat td{background:var(--soft);font-weight:600}
 
   <section class="sec" id="v-zaehlen">
     <div class="scan">
-      <label for="scan" style="font-weight:600">Strichcode scannen</label>
-      <div class="srow" style="grid-template-columns:minmax(0,1fr) auto auto"><input id="scan" inputmode="numeric" autocomplete="off" enterkeyhint="go" placeholder="Code oder Handscanner"><button class="pri" id="camBtn" type="button">Kamera</button><label class="btn" for="photo">Foto</label></div>
+      <label for="scan" style="font-weight:600">EAN-Nummer eingeben</label>
+      <form class="srow" id="eanForm" autocomplete="off"><input id="scan" inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" placeholder="EAN oder letzte Ziffern"><button class="pri" type="submit">OK</button></form>
+      <div class="act" style="margin:4px 0 8px"><span class="hint" style="align-self:center">oder scannen:</span><button id="camBtn" type="button">Kamera</button><label class="btn" for="photo">Foto</label></div>
       <input type="file" id="photo" class="vh" accept="image/*" capture="environment" tabindex="-1">
-      <label class="chk"><input type="checkbox" id="plus1" checked> Jeder Scan zählt +1 (sonst nur Gruppe öffnen und Menge eintippen)</label>
+      <label class="chk"><input type="checkbox" id="plus1" checked> Jede Eingabe zählt +1 (sonst nur Artikel öffnen und Menge eintippen)</label>
       <p class="hint" id="scanmsg" style="margin:6px 0 0"></p>
       <div id="assign" hidden></div>
     </div>
@@ -400,13 +401,28 @@ function hit(id,code){
   S.q='';$('#q').value='';renderCount();
   if(!$('#plus1').checked){const i=document.querySelector('#clist .lastrow [data-m]');if(i)i.focus()}
 }
-function handleCode(raw){const code=normCode(raw);if(!code)return;if(!Object.keys(S.art).length){smsg('Bitte zuerst Artikelgruppen anlegen.');return}
-  const id=codeIndex()[ck(code)];if(id)return hit(id,code);showAssign(code)}
+function handleCode(raw,typed){const code=normCode(raw);if(!code)return;if(!Object.keys(S.art).length){smsg('Bitte zuerst unter „Daten & Geräte“ die Artikelliste laden.');return}
+  const idx=codeIndex();const id=idx[ck(code)];if(id)return hit(id,code);
+  if(typed&&/^\d{3,12}$/.test(code)){ // Endziffern der EAN
+    const m={};for(const [c,aid] of Object.entries(idx))if(c.endsWith(code))(m[aid]=m[aid]||[]).push(c);
+    const ids=Object.keys(m);
+    if(ids.length===1)return hit(ids[0],m[ids[0]][0]);
+    if(ids.length>1)return showChoice(code,ids);
+    if(code.length<8){smsg(`Keine EAN endet auf ${code}. Bitte mehr Ziffern eingeben.`);return}
+  }
+  showAssign(code)}
+function showChoice(code,ids){
+  const el=$('#assign');el.hidden=false;smsg('');
+  el.innerHTML=`<p style="margin:0"><b>${ids.length} Artikel</b> haben eine EAN, die auf ${esc(code)} endet. Welcher ist es?</p><div id="aslist"></div><div class="act"><button id="ascancel">Abbrechen</button></div>`;
+  $('#aslist').innerHTML=ids.slice(0,12).map(id=>`<button data-aid="${esc(id)}">${esc(S.art[id].name)}</button>`).join('')+(ids.length>12?'<span class="hint">… bitte mehr Ziffern eingeben</span>':'');
+  $('#aslist').addEventListener('click',e=>{const b=e.target.closest('[data-aid]');if(b&&S.art[b.dataset.aid])hit(b.dataset.aid,code)});
+  $('#ascancel').addEventListener('click',()=>{el.hidden=true});
+}
 function showAssign(code){
   const el=$('#assign');el.hidden=false;smsg('');
-  el.innerHTML=`<p style="margin:0"><b>Unbekannter Strichcode ${esc(code)}</b>. Zu welcher Gruppe gehört er?</p>
+  el.innerHTML=`<p style="margin:0"><b>Unbekannte EAN ${esc(code)}</b>. Zu welchem Artikel gehört sie?</p>
     <input id="asq" type="search" placeholder="Gruppe suchen" style="margin-top:8px"><div id="aslist"></div>
-    <div class="act"><button id="asnew">Neue Gruppe mit diesem Code</button><button id="ascancel">Abbrechen</button></div>`;
+    <div class="act"><button id="asnew">Neuen Artikel mit dieser EAN anlegen</button><button id="ascancel">Abbrechen</button></div>`;
   const list=()=>{const q=$('#asq').value.toLowerCase();const m=sortArt().filter(a=>!q||`${a.name} ${a.kat||''} ${a.lief||''}`.toLowerCase().includes(q)).slice(0,10);
     $('#aslist').innerHTML=m.map(a=>`<button data-aid="${esc(a.id)}">${esc(a.name)}<span class="meta"> · ${esc(a.kat||'')}</span></button>`).join('')||'<span class="hint">Keine passende Gruppe.</span>'};
   list();$('#asq').addEventListener('input',list);
@@ -416,7 +432,8 @@ function showAssign(code){
   $('#ascancel').addEventListener('click',()=>{el.hidden=true;$('#scan').focus()});
   $('#asq').focus();
 }
-$('#scan').addEventListener('keydown',e=>{if((e.key==='Enter'||e.key==='Tab')&&e.target.value.trim()){e.preventDefault();const v=e.target.value;e.target.value='';handleCode(v)}});
+$('#eanForm').addEventListener('submit',e=>{e.preventDefault();$('#assign').hidden=true;const i=$('#scan');const v=i.value;i.value='';if(v.trim())handleCode(v,true);if($('#plus1').checked&&$('#assign').hidden)i.focus()});
+$('#scan').addEventListener('keydown',e=>{if(e.key==='Tab'&&e.target.value.trim()){e.preventDefault();const v=e.target.value;e.target.value='';handleCode(v,true)}});
 /* ---------- Live-Kamera ---------- */
 let camStream=null,camDet=null,camTimer=null,camLast={code:'',seen:0},camHist=[],actx=null,torchOn=false;
 const FMTS=['ean_13','ean_8','upc_a','upc_e','code_128','code_39','itf'];
