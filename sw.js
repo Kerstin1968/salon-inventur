@@ -1,5 +1,5 @@
 // Offline-Cache: App-Dateien werden beim ersten Aufruf gespeichert.
-const CACHE='salon-inventur-v3';
+const CACHE='salon-inventur-v4';
 const FILES=['./','index.html','manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png',
   'vendor/barcode-detector-ponyfill.js','vendor/zxing_reader.wasm','vendor/xlsx.full.min.js','vendor/jspdf.umd.min.js','vendor/jspdf.plugin.autotable.min.js'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES)).then(()=>self.skipWaiting()))});

@@ -126,9 +126,9 @@ tr.kat td{background:var(--soft);font-weight:600}
 
   <section class="sec" id="v-zaehlen">
     <div class="scan">
-      <label for="scan" style="font-weight:600">EAN-Nummer eingeben</label>
+      <label for="scan" style="font-weight:600">EAN-Nummer fotografieren oder eingeben</label>
       <form class="srow" id="eanForm" autocomplete="off"><input id="scan" inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" placeholder="EAN oder letzte Ziffern"><button class="pri" type="submit">OK</button></form>
-      <div class="act" style="margin:4px 0 8px"><span class="hint" style="align-self:center">oder scannen:</span><button id="camBtn" type="button">Kamera</button><label class="btn" for="photo">Foto</label></div>
+      <div class="act" style="margin:4px 0 8px"><label class="btn" for="photo" style="border-color:var(--acc);background:var(--acc);color:#fff">Foto der EAN-Nummer</label><button id="camBtn" type="button">Live-Kamera</button></div>
       <input type="file" id="photo" class="vh" accept="image/*" capture="environment" tabindex="-1">
       <label class="chk"><input type="checkbox" id="plus1" checked> Jede Eingabe zählt +1 (sonst nur Artikel öffnen und Menge eintippen)</label>
       <p class="hint" id="scanmsg" style="margin:6px 0 0"></p>
@@ -468,12 +468,40 @@ async function openCam(){
       :n==='NotReadableError'?'Die Kamera wird gerade von einer anderen App benutzt. Bitte diese schließen und erneut versuchen.'
       :`${step} konnte nicht gestartet werden (${n||(e&&e.message)||'unbekannt'}). Bitte „Foto“ nutzen.`)}
 }
+/* EAN-Ziffern per Texterkennung (offline, Tesseract) */
+let ocrW=null;
+async function ocrWorker(prog){
+  if(ocrW)return ocrW;
+  await load('vendor/ocr/tesseract.min.js');
+  const base=new URL('vendor/ocr/',location.href).href;
+  ocrW=await Tesseract.createWorker('eng',1,{workerPath:base+'worker.min.js',corePath:base.replace(/\/$/,''),langPath:base.replace(/\/$/,''),gzip:true,workerBlobURL:false,logger:m=>{if(prog&&m.status==='recognizing text')prog(Math.round(m.progress*100))}});
+  await ocrW.setParameters({tessedit_char_whitelist:'0123456789 ',tessedit_pageseg_mode:'11'});
+  return ocrW;
+}
+const eanOk=d=>{if(!/^\d{8}$|^\d{12,14}$/.test(d))return false;const a=d.split('').map(Number);const c=a.pop();let s=0;a.reverse().forEach((x,i)=>s+=x*(i%2?1:3));return (10-s%10)%10===c};
+function eanCandidates(text){
+  const out=[];
+  for(const line of text.split('\n')){const runs=line.match(/\d[\d ]{6,}\d/g)||[];
+    for(const r of runs){const d=r.replace(/\s/g,'');for(const L of [13,12,14,8])for(let i=0;i+L<=d.length;i++){const c=d.slice(i,i+L);if(eanOk(c)&&!out.includes(c))out.push(c)}}}
+  return out;
+}
+function canvasFrom(img,rot,max){const W=img.width,H=img.height,k=Math.min(1,max/Math.max(W,H)),w=Math.round(W*k),h=Math.round(H*k);const c=document.createElement('canvas');
+  c.width=rot%180?h:w;c.height=rot%180?w:h;const x=c.getContext('2d');x.filter='grayscale(1) contrast(1.4)';x.translate(c.width/2,c.height/2);x.rotate(rot*Math.PI/180);x.drawImage(img,-w/2,-h/2,w,h);return c}
+async function readEanFromPhoto(img){
+  const w=await ocrWorker(p=>smsg(`EAN-Nummer wird gelesen … ${p} %`));const idx=codeIndex();let seen=[];
+  for(const rot of [0,90,270]){const {data}=await w.recognize(canvasFrom(img,rot,1800));const c=eanCandidates(data.text||'');seen.push(...c);
+    const hitC=c.find(x=>idx[ck(x)]);if(hitC)return {code:hitC,known:true};}
+  return seen.length?{code:seen[0],known:false}:null;
+}
 $('#photo').addEventListener('change',async e=>{const f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;
   if(!Object.keys(S.art).length){camMsg('Noch keine Artikel auf diesem Gerät. Bitte zuerst die Artikelliste laden.');return}
-  smsg('Strichcode wird gelesen …');
-  try{const det=await getDetector();let img;try{img=await createImageBitmap(f)}catch(x){img=f}
-    const r=await det.detect(img);if(r&&r.length){beep();handleCode(r[0].rawValue)}else camMsg('Kein Strichcode erkannt. Bitte näher heran, gerade und ohne Spiegelung fotografieren.')}
-  catch(err){camMsg('Foto konnte nicht gelesen werden.')}});
+  smsg('Foto wird gelesen …');
+  let img;try{img=await createImageBitmap(f)}catch(x){img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=URL.createObjectURL(f)})}
+  try{const det=await getDetector();const r=await det.detect(img);if(r&&r.length){beep();handleCode(r[0].rawValue);return}}catch(err){}
+  try{const r=await readEanFromPhoto(img);
+    if(r){beep();handleCode(r.code);if(!r.known)smsg(`Gelesen: ${r.code}. Bitte prüfen, ob die Ziffern stimmen.`)}
+    else camMsg('Keine EAN-Nummer erkannt. Bitte die Ziffern groß, scharf, gerade und ohne Spiegelung fotografieren, oder die letzten Ziffern oben eintippen.')}
+  catch(err){camMsg('Texterkennung konnte nicht gestartet werden.')}});
 async function tick(){
   if(!camStream)return;const v=$('#vid');
   if(v.readyState>=2){try{const r=await camDet.detect(v);if(r&&r.length)onCamCode(r[0].rawValue);}catch(e){}}
